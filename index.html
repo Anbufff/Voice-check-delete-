@@ -15,10 +15,12 @@
     h1 { font-size: 1.2rem; margin: 0 0 6px; color: var(--accent); }
     .sub { font-size: 0.82rem; color: var(--muted); margin-bottom: 14px; }
     .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; border: 1px solid #233354; }
-    textarea {
-      width: 100%; min-height: 150px; background: #0b1324; color: var(--text);
-      border: 1px solid #2c4066; border-radius: 10px; padding: 10px; font-size: 0.9rem; line-height: 1.4;
+    textarea, select {
+      width: 100%; background: #0b1324; color: var(--text);
+      border: 1px solid #2c4066; border-radius: 10px; padding: 10px; font-size: 0.92rem;
     }
+    textarea { min-height: 140px; line-height: 1.4; }
+    select { margin-top: 10px; font-weight: 600; }
     .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
     button {
       flex: 1; padding: 12px 14px; border: none; border-radius: 10px; font-weight: 700;
@@ -36,20 +38,47 @@
     .badge-BOUNDARY { background: rgba(245, 158, 11, 0.2); color: var(--boundary); }
     .badge-WICKET { background: rgba(239, 68, 68, 0.2); color: var(--wicket); }
     .live-script { font-size: 0.95rem; line-height: 1.5; color: #e2e8f0; min-height: 44px; }
-    label { font-size: 0.82rem; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+    label.check { font-size: 0.82rem; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+    .field-label { display: block; font-size: 0.8rem; color: var(--muted); margin-top: 10px; margin-bottom: -6px; }
   </style>
 </head>
 <body>
   <div class="container">
     <h1>🏏 Live Cricbuzz AI Commentator</h1>
-    <div class="sub">Phonon 31M Streaming TTS + Web Audio Stadium Crowd Mixer (100% On-Device)</div>
+    <div class="sub">Phonon 31M Streaming TTS + British Voices + Crowd Mixer</div>
 
     <div class="card">
       <textarea id="cricbuzzInput">16.3 Trent Boult to Jason Sangha, FOUR, they're finishing in a hurry - short of a good length and just outside off, Sangha opens the face of the bat and uses Boult's pace to run it behind point
 16.2 Trent Boult to Liam Scott, 1 run, short of a good length and on off - Scott rocks back and pulls it behind square on the on-side for a single
 16.1 Trent Boult to Liam Scott, FOUR, lovely shot, overpitched and at the pads, Scott stylishly whips it in the air and in the gap wide of mid-wicket - the ball bounces away to the ropes with ease</textarea>
 
-      <label>
+      <span class="field-label">Commentator Voice:</span>
+      <select id="voiceSelect">
+        <option value="default">Default Voice (Built-in)</option>
+        <optgroup label="🇬🇧 British Male (Cricket Style)">
+          <option value="Alfie" selected>Alfie (UK Male)</option>
+          <option value="Hugh">Hugh (UK Male)</option>
+          <option value="Edwin">Edwin (UK Male)</option>
+          <option value="Spencer">Spencer (UK Male)</option>
+          <option value="Toby">Toby (UK Male)</option>
+          <option value="Teddy">Teddy (UK Male)</option>
+        </optgroup>
+        <optgroup label="🇬🇧 British Female">
+          <option value="Maeve">Maeve (UK Female)</option>
+          <option value="Freya">Freya (UK Female)</option>
+          <option value="Pippa">Pippa (UK Female)</option>
+        </optgroup>
+        <optgroup label="🇺🇸 US Male & Female">
+          <option value="Easton">Easton (US Male)</option>
+          <option value="Micah">Micah (US Male)</option>
+          <option value="Trevor">Trevor (US Male)</option>
+          <option value="Miles">Miles (US Male)</option>
+          <option value="Zoey">Zoey (US Female)</option>
+          <option value="Harper">Harper (US Female)</option>
+        </optgroup>
+      </select>
+
+      <label class="check">
         <input type="checkbox" id="crowdToggle" checked />
         Stadium Crowd Roar Mix (FOUR / SIX / WICKET)
       </label>
@@ -73,11 +102,30 @@
   <script type="module">
     import { PhononTTS } from 'https://cdn.jsdelivr.net/npm/phonon-tts@0.10.1/+esm';
 
+    const VOICE_IDS = {
+      Alfie: 'X6NceqF285Gr04gb',
+      Hugh: 'YyKcxPG7iIgS3jsK',
+      Edwin: 'zUCxzrOrugTSis03',
+      Spencer: 'JOW0vchyswkQUMDS',
+      Toby: 'dME3IWyZBvmh1n1q',
+      Teddy: 'Zn7g6NxLqXlJb7Qi',
+      Maeve: '6PWnV0Nq4wu7RVBT',
+      Freya: 'GgfEkEJtxZR7gnpy',
+      Pippa: 'uem82D50GRv2Dwma',
+      Easton: 'LMDIYE0Oa377Qh6Z',
+      Micah: '40QrMVgAxFiUnP9f',
+      Trevor: '0zLApsZfVLLNaEGl',
+      Miles: 'd9XCyhjo4JhkHF1d',
+      Zoey: 'NbpkqMVS3CJeq2j8',
+      Harper: '4SZHfMpw-p46Ywgs',
+    };
+
     const loadBtn = document.getElementById('loadBtn');
     const playBtn = document.getElementById('playBtn');
     const stopBtn = document.getElementById('stopBtn');
     const statusEl = document.getElementById('status');
     const inputEl = document.getElementById('cricbuzzInput');
+    const voiceSelect = document.getElementById('voiceSelect');
     const badgeEl = document.getElementById('eventBadge');
     const previewEl = document.getElementById('scriptPreview');
     const crowdToggle = document.getElementById('crowdToggle');
@@ -86,6 +134,18 @@
     let audioCtx = null;
     let abortCtrl = null;
     let crowdBuffer = null;
+    const loadedVoices = new Set(['default']);
+
+    async function ensureVoiceLoaded(voiceName) {
+      if (loadedVoices.has(voiceName)) return;
+      const id = VOICE_IDS[voiceName];
+      if (!id) return;
+
+      statusEl.textContent = `Loading ${voiceName} voice (~250 KB)...`;
+      const url = `https://huggingface.co/gradium/phonon-voices/resolve/main/voices/${id}.safetensors`;
+      await tts.addVoice(voiceName, url);
+      loadedVoices.add(voiceName);
+    }
 
     // ---------------------------------------------------------
     // 1. CRICBUZZ TEXT PARSER & COMMENTARY FORMATTER
@@ -95,21 +155,16 @@
         .split('\n')
         .map(l => l.trim())
         .filter(Boolean)
-        .reverse(); // Speak oldest ball to newest ball (16.1 -> 16.2 -> 16.3)
+        .reverse();
 
       return lines.map(line => {
         let clean = line;
-
-        // Convert "16.1" -> "Over 16, ball 1."
         clean = clean.replace(/^(\d+)\.(\d+)\s+/, 'Over $1, ball $2. ');
-
-        // Common Cricbuzz typo / shorthand fixes
         clean = clean
           .replace(/\bSanghall\b/gi, 'Sangha')
           .replace(/\s+-\s+/g, '! ')
           .replace(/\[.*?\]/g, '');
 
-        // Detect Match Event Intensity
         let event = 'NORMAL';
         if (/\b(OUT|WICKET|BOWLED|CAUGHT|LBW|RUN OUT|STUMPED)\b/i.test(clean)) {
           event = 'WICKET';
@@ -117,7 +172,6 @@
           event = 'BOUNDARY';
         }
 
-        // Split into 2 parts: Setup (Calm) -> Climax (Energetic punctuation!)
         let setup = clean;
         let climax = '';
 
@@ -142,7 +196,7 @@
     }
 
     // ---------------------------------------------------------
-    // 2. WEB AUDIO API: PROCEDURAL STADIUM CROWD ROAR GENERATOR
+    // 2. WEB AUDIO API: PROCEDURAL STADIUM CROWD ROAR
     // ---------------------------------------------------------
     function createCrowdRoarBuffer(ctx, durationSec = 3.5) {
       const len = Math.floor(ctx.sampleRate * durationSec);
@@ -190,9 +244,9 @@
     }
 
     // ---------------------------------------------------------
-    // 3. STREAMING TTS PLAYBACK WITH VOCAL PRESENCE EQ
+    // 3. STREAMING TTS PLAYBACK
     // ---------------------------------------------------------
-    async function speakSegment(text, { temperature = 0.7, boost = 1.0 }, signal) {
+    async function speakSegment(text, { voice, temperature = 0.7, boost = 1.0 }, signal) {
       if (!text.trim() || signal.aborted) return;
 
       const presenceEQ = audioCtx.createBiquadFilter();
@@ -207,8 +261,10 @@
       voiceGain.connect(audioCtx.destination);
 
       let playTime = audioCtx.currentTime + 0.04;
+      const opts = { temperature, signal };
+      if (voice && voice !== 'default') opts.voice = voice;
 
-      for await (const pcm of tts.stream(text, { temperature, signal })) {
+      for await (const pcm of tts.stream(text, opts)) {
         if (signal.aborted) break;
         const buf = audioCtx.createBuffer(1, pcm.length, tts.sampleRate);
         buf.getChannelData(0).set(pcm);
@@ -229,7 +285,7 @@
     }
 
     // ---------------------------------------------------------
-    // 4. UI BUTTON HANDLERS (BLOB WORKER + MOBILE AUDIO UNLOCK)
+    // 4. UI BUTTON HANDLERS
     // ---------------------------------------------------------
     loadBtn.onclick = async () => {
       let workerUrl = null;
@@ -250,7 +306,7 @@
           device: 'auto',
         });
 
-        statusEl.textContent = `Model Ready! (${tts.device || 'browser'}, ${tts.sampleRate} Hz). Tap Play.`;
+        statusEl.textContent = `Model Ready! (${tts.device || 'browser'}, ${tts.sampleRate} Hz). Select a voice & tap Play.`;
         loadBtn.textContent = 'Model Loaded ✓';
         playBtn.disabled = false;
       } catch (err) {
@@ -274,25 +330,28 @@
       playBtn.disabled = true;
       stopBtn.disabled = false;
 
-      const balls = parseCricbuzzBlock(inputEl.value);
+      const selectedVoice = voiceSelect.value;
 
       try {
+        await ensureVoiceLoaded(selectedVoice);
+
+        const balls = parseCricbuzzBlock(inputEl.value);
         for (const ball of balls) {
           if (abortCtrl.signal.aborted) break;
 
           badgeEl.className = `badge badge-${ball.event}`;
-          badgeEl.textContent = ball.event;
+          badgeEl.textContent = `${ball.event} • ${selectedVoice}`;
           previewEl.textContent = `${ball.setup} ${ball.climax}`;
-          statusEl.textContent = `Streaming (${ball.event})...`;
+          statusEl.textContent = `Streaming (${selectedVoice})...`;
 
-          await speakSegment(ball.setup, { temperature: 0.65, boost: 1.0 }, abortCtrl.signal);
+          await speakSegment(ball.setup, { voice: selectedVoice, temperature: 0.65, boost: 1.0 }, abortCtrl.signal);
 
           if (ball.climax && !abortCtrl.signal.aborted) {
             triggerCrowdRoar(audioCtx, ball.event);
             const isBig = ball.event !== 'NORMAL';
             await speakSegment(
               ball.climax,
-              { temperature: isBig ? 0.85 : 0.7, boost: isBig ? 1.28 : 1.0 },
+              { voice: selectedVoice, temperature: isBig ? 0.85 : 0.7, boost: isBig ? 1.28 : 1.0 },
               abortCtrl.signal
             );
           }

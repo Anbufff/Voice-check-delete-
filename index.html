@@ -27,7 +27,7 @@
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: var(--accent); color: #052014; }
     .btn-stop { background: var(--wicket); color: #fff; flex: 0.45; }
-    .status { font-size: 0.82rem; color: var(--muted); margin-top: 10px; }
+    .status { font-size: 0.82rem; color: var(--muted); margin-top: 10px; word-break: break-word; }
     .badge {
       display: inline-block; padding: 3px 9px; border-radius: 999px;
       font-size: 0.75rem; font-weight: 700; margin-bottom: 6px;
@@ -71,7 +71,7 @@
   </div>
 
   <script type="module">
-    import { PhononTTS } from 'https://cdn.jsdelivr.net/npm/phonon-tts/+esm';
+    import { PhononTTS } from 'https://cdn.jsdelivr.net/npm/phonon-tts@0.10.1/+esm';
 
     const loadBtn = document.getElementById('loadBtn');
     const playBtn = document.getElementById('playBtn');
@@ -149,7 +149,6 @@
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = buf.getChannelData(0);
 
-      // Pink-ish noise synthesis for natural stadium crowd ambience
       let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
       for (let i = 0; i < len; i++) {
         const white = Math.random() * 2 - 1;
@@ -171,7 +170,6 @@
       const src = ctx.createBufferSource();
       src.buffer = crowdBuffer;
 
-      // Bandpass filter makes noise sound like distant stadium cheers
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
       filter.frequency.value = eventType === 'WICKET' ? 950 : 780;
@@ -197,7 +195,6 @@
     async function speakSegment(text, { temperature = 0.7, boost = 1.0 }, signal) {
       if (!text.trim() || signal.aborted) return;
 
-      // Vocal presence EQ (gives crisp broadcast punch on mobile speakers)
       const presenceEQ = audioCtx.createBiquadFilter();
       presenceEQ.type = 'peaking';
       presenceEQ.frequency.value = 2600;
@@ -225,7 +222,6 @@
         playTime += buf.duration;
       }
 
-      // Wait until scheduled audio finishes before starting next segment
       const remainingMs = Math.max(0, (playTime - audioCtx.currentTime) * 1000);
       if (remainingMs > 0 && !signal.aborted) {
         await new Promise(res => setTimeout(res, remainingMs));
@@ -233,26 +229,41 @@
     }
 
     // ---------------------------------------------------------
-    // 4. UI BUTTON HANDLERS (MOBILE CHROME AUDIO UNLOCK)
+    // 4. UI BUTTON HANDLERS (BLOB WORKER + MOBILE AUDIO UNLOCK)
     // ---------------------------------------------------------
     loadBtn.onclick = async () => {
+      let workerUrl = null;
       try {
         loadBtn.disabled = true;
         statusEl.textContent = 'Downloading & caching Phonon 31M (~65 MB)... Please wait.';
-        tts = await PhononTTS.load({ lang: 'en' });
-        statusEl.textContent = `Model Ready! (${tts.sampleRate} Hz, cached offline). Tap Play.`;
+
+        const cdnWorkerUrl = 'https://cdn.jsdelivr.net/npm/phonon-tts@0.10.1/worker.js';
+        const workerBlob = new Blob(
+          [`import ${JSON.stringify(cdnWorkerUrl)};`],
+          { type: 'text/javascript' }
+        );
+        workerUrl = URL.createObjectURL(workerBlob);
+
+        tts = await PhononTTS.load({
+          lang: 'en',
+          workerUrl,
+          device: 'auto',
+        });
+
+        statusEl.textContent = `Model Ready! (${tts.device || 'browser'}, ${tts.sampleRate} Hz). Tap Play.`;
         loadBtn.textContent = 'Model Loaded ✓';
         playBtn.disabled = false;
       } catch (err) {
-        statusEl.textContent = 'Load Error: ' + err.message;
+        statusEl.textContent = 'Load Error: ' + (err?.message || err);
         loadBtn.disabled = false;
+      } finally {
+        if (workerUrl) URL.revokeObjectURL(workerUrl);
       }
     };
 
     playBtn.onclick = async () => {
       if (!tts) return;
 
-      // Mobile Chrome requires AudioContext creation/resume inside tap event!
       if (!audioCtx || audioCtx.state === 'closed') {
         audioCtx = new AudioContext({ sampleRate: tts.sampleRate });
         crowdBuffer = createCrowdRoarBuffer(audioCtx);
@@ -274,10 +285,8 @@
           previewEl.textContent = `${ball.setup} ${ball.climax}`;
           statusEl.textContent = `Streaming (${ball.event})...`;
 
-          // 1. Calm delivery setup
           await speakSegment(ball.setup, { temperature: 0.65, boost: 1.0 }, abortCtrl.signal);
 
-          // 2. Climax + Stadium Crowd Roar + Vocal Punch Boost!
           if (ball.climax && !abortCtrl.signal.aborted) {
             triggerCrowdRoar(audioCtx, ball.event);
             const isBig = ball.event !== 'NORMAL';
@@ -290,7 +299,7 @@
         }
         statusEl.textContent = 'Commentary finished.';
       } catch (err) {
-        if (err.name !== 'AbortError') statusEl.textContent = 'Error: ' + err.message;
+        if (err.name !== 'AbortError') statusEl.textContent = 'Error: ' + (err?.message || err);
       } finally {
         playBtn.disabled = false;
         stopBtn.disabled = true;
@@ -300,7 +309,7 @@
     stopBtn.onclick = async () => {
       if (abortCtrl) abortCtrl.abort();
       if (audioCtx && audioCtx.state !== 'closed') {
-        await audioCtx.close(); // Stops all scheduled audio immediately
+        await audioCtx.close();
         audioCtx = null;
       }
       statusEl.textContent = 'Stopped.';

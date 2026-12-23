@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Live Cricket AI Commentary (Mobile Chrome)</title>
+  <style>
+    :root {
+      --bg: #0b1220; --card: #141f35; --accent: #00d084;
+      --boundary: #f59e0b; --wicket: #ef4444; --text: #f1f5f9; --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 14px; background: var(--bg); color: var(--text); }
+    .container { max-width: 540px; margin: 0 auto; }
+    h1 { font-size: 1.2rem; margin: 0 0 6px; color: var(--accent); }
+    .sub { font-size: 0.82rem; color: var(--muted); margin-bottom: 14px; }
+    .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; border: 1px solid #233354; }
+    textarea {
+      width: 100%; min-height: 150px; background: #0b1324; color: var(--text);
+      border: 1px solid #2c4066; border-radius: 10px; padding: 10px; font-size: 0.9rem; line-height: 1.4;
+    }
+    .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    button {
+      flex: 1; padding: 12px 14px; border: none; border-radius: 10px; font-weight: 700;
+      font-size: 0.95rem; cursor: pointer; transition: opacity 0.2s;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #052014; }
+    .btn-stop { background: var(--wicket); color: #fff; flex: 0.45; }
+    .status { font-size: 0.82rem; color: var(--muted); margin-top: 10px; }
+    .badge {
+      display: inline-block; padding: 3px 9px; border-radius: 999px;
+      font-size: 0.75rem; font-weight: 700; margin-bottom: 6px;
+    }
+    .badge-NORMAL { background: #1e293b; color: #cbd5e1; }
+    .badge-BOUNDARY { background: rgba(245, 158, 11, 0.2); color: var(--boundary); }
+    .badge-WICKET { background: rgba(239, 68, 68, 0.2); color: var(--wicket); }
+    .live-script { font-size: 0.95rem; line-height: 1.5; color: #e2e8f0; min-height: 44px; }
+    label { font-size: 0.82rem; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🏏 Live Cricbuzz AI Commentator</h1>
+    <div class="sub">Phonon 31M Streaming TTS + Web Audio Stadium Crowd Mixer (100% On-Device)</div>
+
+    <div class="card">
+      <textarea id="cricbuzzInput">16.3 Trent Boult to Jason Sangha, FOUR, they're finishing in a hurry - short of a good length and just outside off, Sangha opens the face of the bat and uses Boult's pace to run it behind point
+16.2 Trent Boult to Liam Scott, 1 run, short of a good length and on off - Scott rocks back and pulls it behind square on the on-side for a single
+16.1 Trent Boult to Liam Scott, FOUR, lovely shot, overpitched and at the pads, Scott stylishly whips it in the air and in the gap wide of mid-wicket - the ball bounces away to the ropes with ease</textarea>
+
+      <label>
+        <input type="checkbox" id="crowdToggle" checked />
+        Stadium Crowd Roar Mix (FOUR / SIX / WICKET)
+      </label>
+
+      <div class="row">
+        <button id="loadBtn" class="btn-primary">1. Load Voice Model (~65 MB)</button>
+      </div>
+      <div class="row">
+        <button id="playBtn" class="btn-primary" disabled>2. Speak Live Commentary ▶</button>
+        <button id="stopBtn" class="btn-stop" disabled>Stop ■</button>
+      </div>
+      <div id="status" class="status">Status: Model not loaded yet. Tap "Load Voice Model".</div>
+    </div>
+
+    <div class="card">
+      <div id="eventBadge" class="badge badge-NORMAL">READY</div>
+      <div id="scriptPreview" class="live-script">Formatted cricket commentary will appear here...</div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { PhononTTS } from 'https://cdn.jsdelivr.net/npm/phonon-tts/+esm';
+
+    const loadBtn = document.getElementById('loadBtn');
+    const playBtn = document.getElementById('playBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const statusEl = document.getElementById('status');
+    const inputEl = document.getElementById('cricbuzzInput');
+    const badgeEl = document.getElementById('eventBadge');
+    const previewEl = document.getElementById('scriptPreview');
+    const crowdToggle = document.getElementById('crowdToggle');
+
+    let tts = null;
+    let audioCtx = null;
+    let abortCtrl = null;
+    let crowdBuffer = null;
+
+    // ---------------------------------------------------------
+    // 1. CRICBUZZ TEXT PARSER & COMMENTARY FORMATTER
+    // ---------------------------------------------------------
+    function parseCricbuzzBlock(rawBlock) {
+      const lines = rawBlock
+        .split('\n')
+        .map(l => l.trim())
+        .filter(Boolean)
+        .reverse(); // Speak oldest ball to newest ball (16.1 -> 16.2 -> 16.3)
+
+      return lines.map(line => {
+        let clean = line;
+
+        // Convert "16.1" -> "Over 16, ball 1."
+        clean = clean.replace(/^(\d+)\.(\d+)\s+/, 'Over $1, ball $2. ');
+
+        // Common Cricbuzz typo / shorthand fixes
+        clean = clean
+          .replace(/\bSanghall\b/gi, 'Sangha')
+          .replace(/\s+-\s+/g, '! ')
+          .replace(/\[.*?\]/g, '');
+
+        // Detect Match Event Intensity
+        let event = 'NORMAL';
+        if (/\b(OUT|WICKET|BOWLED|CAUGHT|LBW|RUN OUT|STUMPED)\b/i.test(clean)) {
+          event = 'WICKET';
+        } else if (/\b(FOUR|SIX)\b/i.test(clean)) {
+          event = 'BOUNDARY';
+        }
+
+        // Split into 2 parts: Setup (Calm) -> Climax (Energetic punctuation!)
+        let setup = clean;
+        let climax = '';
+
+        const eventMatch = clean.match(/,\s*(FOUR|SIX|OUT|WICKET|no run|1 run|2 runs|3 runs)\b(.*)/i);
+        if (eventMatch) {
+          const splitIdx = eventMatch.index;
+          setup = clean.slice(0, splitIdx).trim() + '...';
+          let rest = clean.slice(splitIdx + 1).trim();
+
+          if (event === 'BOUNDARY') {
+            rest = rest
+              .replace(/^FOUR,?/i, 'FOUR! What a shot!')
+              .replace(/^SIX,?/i, 'IT IS A MASSIVE SIX!');
+          } else if (event === 'WICKET') {
+            rest = rest.replace(/^(OUT|WICKET),?/i, 'OUT! HUGE WICKET!');
+          }
+          climax = rest + (rest.endsWith('!') ? '' : '!');
+        }
+
+        return { event, setup, climax };
+      });
+    }
+
+    // ---------------------------------------------------------
+    // 2. WEB AUDIO API: PROCEDURAL STADIUM CROWD ROAR GENERATOR
+    // ---------------------------------------------------------
+    function createCrowdRoarBuffer(ctx, durationSec = 3.5) {
+      const len = Math.floor(ctx.sampleRate * durationSec);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+
+      // Pink-ish noise synthesis for natural stadium crowd ambience
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.04;
+        b6 = white * 0.115926;
+      }
+      return buf;
+    }
+
+    function triggerCrowdRoar(ctx, eventType) {
+      if (!crowdToggle.checked || !crowdBuffer || eventType === 'NORMAL') return;
+
+      const src = ctx.createBufferSource();
+      src.buffer = crowdBuffer;
+
+      // Bandpass filter makes noise sound like distant stadium cheers
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = eventType === 'WICKET' ? 950 : 780;
+      filter.Q.value = 0.9;
+
+      const gain = ctx.createGain();
+      const peak = eventType === 'WICKET' ? 0.38 : 0.28;
+      const now = ctx.currentTime;
+
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.35);
+      gain.gain.exponentialRampToValueAtTime(0.005, now + 3.4);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+    }
+
+    // ---------------------------------------------------------
+    // 3. STREAMING TTS PLAYBACK WITH VOCAL PRESENCE EQ
+    // ---------------------------------------------------------
+    async function speakSegment(text, { temperature = 0.7, boost = 1.0 }, signal) {
+      if (!text.trim() || signal.aborted) return;
+
+      // Vocal presence EQ (gives crisp broadcast punch on mobile speakers)
+      const presenceEQ = audioCtx.createBiquadFilter();
+      presenceEQ.type = 'peaking';
+      presenceEQ.frequency.value = 2600;
+      presenceEQ.Q.value = 1.2;
+      presenceEQ.gain.value = boost > 1.0 ? 4.5 : 1.5;
+
+      const voiceGain = audioCtx.createGain();
+      voiceGain.gain.value = boost;
+      presenceEQ.connect(voiceGain);
+      voiceGain.connect(audioCtx.destination);
+
+      let playTime = audioCtx.currentTime + 0.04;
+
+      for await (const pcm of tts.stream(text, { temperature, signal })) {
+        if (signal.aborted) break;
+        const buf = audioCtx.createBuffer(1, pcm.length, tts.sampleRate);
+        buf.getChannelData(0).set(pcm);
+
+        const source = audioCtx.createBufferSource();
+        source.buffer = buf;
+        source.connect(presenceEQ);
+
+        playTime = Math.max(playTime, audioCtx.currentTime);
+        source.start(playTime);
+        playTime += buf.duration;
+      }
+
+      // Wait until scheduled audio finishes before starting next segment
+      const remainingMs = Math.max(0, (playTime - audioCtx.currentTime) * 1000);
+      if (remainingMs > 0 && !signal.aborted) {
+        await new Promise(res => setTimeout(res, remainingMs));
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 4. UI BUTTON HANDLERS (MOBILE CHROME AUDIO UNLOCK)
+    // ---------------------------------------------------------
+    loadBtn.onclick = async () => {
+      try {
+        loadBtn.disabled = true;
+        statusEl.textContent = 'Downloading & caching Phonon 31M (~65 MB)... Please wait.';
+        tts = await PhononTTS.load({ lang: 'en' });
+        statusEl.textContent = `Model Ready! (${tts.sampleRate} Hz, cached offline). Tap Play.`;
+        loadBtn.textContent = 'Model Loaded ✓';
+        playBtn.disabled = false;
+      } catch (err) {
+        statusEl.textContent = 'Load Error: ' + err.message;
+        loadBtn.disabled = false;
+      }
+    };
+
+    playBtn.onclick = async () => {
+      if (!tts) return;
+
+      // Mobile Chrome requires AudioContext creation/resume inside tap event!
+      if (!audioCtx || audioCtx.state === 'closed') {
+        audioCtx = new AudioContext({ sampleRate: tts.sampleRate });
+        crowdBuffer = createCrowdRoarBuffer(audioCtx);
+      }
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+      abortCtrl = new AbortController();
+      playBtn.disabled = true;
+      stopBtn.disabled = false;
+
+      const balls = parseCricbuzzBlock(inputEl.value);
+
+      try {
+        for (const ball of balls) {
+          if (abortCtrl.signal.aborted) break;
+
+          badgeEl.className = `badge badge-${ball.event}`;
+          badgeEl.textContent = ball.event;
+          previewEl.textContent = `${ball.setup} ${ball.climax}`;
+          statusEl.textContent = `Streaming (${ball.event})...`;
+
+          // 1. Calm delivery setup
+          await speakSegment(ball.setup, { temperature: 0.65, boost: 1.0 }, abortCtrl.signal);
+
+          // 2. Climax + Stadium Crowd Roar + Vocal Punch Boost!
+          if (ball.climax && !abortCtrl.signal.aborted) {
+            triggerCrowdRoar(audioCtx, ball.event);
+            const isBig = ball.event !== 'NORMAL';
+            await speakSegment(
+              ball.climax,
+              { temperature: isBig ? 0.85 : 0.7, boost: isBig ? 1.28 : 1.0 },
+              abortCtrl.signal
+            );
+          }
+        }
+        statusEl.textContent = 'Commentary finished.';
+      } catch (err) {
+        if (err.name !== 'AbortError') statusEl.textContent = 'Error: ' + err.message;
+      } finally {
+        playBtn.disabled = false;
+        stopBtn.disabled = true;
+      }
+    };
+
+    stopBtn.onclick = async () => {
+      if (abortCtrl) abortCtrl.abort();
+      if (audioCtx && audioCtx.state !== 'closed') {
+        await audioCtx.close(); // Stops all scheduled audio immediately
+        audioCtx = null;
+      }
+      statusEl.textContent = 'Stopped.';
+      playBtn.disabled = false;
+      stopBtn.disabled = true;
+    };
+  </script>
+</body>
+</html>
